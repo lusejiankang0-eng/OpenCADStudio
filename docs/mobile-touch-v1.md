@@ -1,6 +1,6 @@
 # CAD Master Mobile Touch V1
 
-Status: implementation baseline (documentation only; no runtime behavior changed yet).
+Status: V1 runtime baseline plus first Android mobile action strip; crosshair magnifier and complete mobile chrome remain pending.
 
 This document defines the first mobile-touch increment on the `cadmaster-mobile-v1` branch. The goal is to adapt the existing OpenCADStudio interaction model for phone use without removing or weakening desktop functionality.
 
@@ -52,7 +52,7 @@ This document defines the first mobile-touch increment on the `cadmaster-mobile-
 2. Add a small input-mode contract that identifies when the active command is waiting for a point. Avoid a second command registry or command-name allowlist.
 3. Add the visual touch crosshair/magnifier as a non-interactive overlay, positioned from the same viewport-local pointer coordinate used by the existing picker.
 4. Add targeted tests for command-mode transitions, one-to-two-finger cancellation, no duplicate point submission, snap indicator consistency, and gesture cleanup.
-5. Add a compact mobile quick-action surface while retaining access to the complete upstream ribbon/tool system.
+5. Add a compact mobile quick-action surface while retaining access to the complete upstream ribbon/tool system. The first Android-only bottom strip now exposes Open, DIST, MEASURERADIUS, MEASUREANGLE, and AREA through the existing file/command dispatch paths; it does not replace the ribbon.
 6. Run focused Rust tests and formatting checks before any Android APK build. Run the existing workspace/CI checks when the focused changes are stable.
 
 ## Acceptance checks
@@ -71,9 +71,10 @@ This document defines the first mobile-touch increment on the `cadmaster-mobile-
 - [x] Dedicated branch `cadmaster-mobile-v1` created from `main`.
 - [x] GitHub connector now has repository access and write permission.
 - [x] Existing touch, viewport, Android host, and measurement paths inspected.
-- [ ] Runtime touch behavior changed.
-- [ ] Focused tests added and passed.
-- [ ] Android build completed and artifact verified.
+- [x] Runtime single-finger touch press/move/release path updated; desktop and multi-touch paths retained.
+- [x] First Android-only bottom quick-action strip added; the original ribbon remains available.
+- [ ] Focused tests for the new Android presentation and gesture transitions added and passed.
+- [ ] Latest Android build completed and artifact verified.
 - [ ] Phone verification completed with both regression DWGs.
 
-This baseline intentionally records verified source facts and implementation constraints. It does not claim that the crosshair, magnifier, or mobile toolbar has already been implemented.
+The bottom action strip is an initial visible mobile change, not the finished phone UI. It does not yet provide the planned top quick toolbar, collapsible tool surfaces, touch magnifier, or snap-type indicator.
