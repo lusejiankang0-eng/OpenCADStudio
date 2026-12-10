@@ -170,6 +170,19 @@ fn test_block_widget_picker<'a>(
     .into()
 }
 
+/// Pane-local point of a lone finger driving the cursor. Pane drag surfaces
+/// retain their existing hover-only touch behavior; the primary viewport uses
+/// the full press/move/release lifecycle below.
+fn touch_cursor_move(event: &iced::Event, bounds: iced::Rectangle) -> Option<iced::Point> {
+    use iced::touch::Event as Touch;
+    match event {
+        iced::Event::Touch(
+            Touch::FingerPressed { position, .. } | Touch::FingerMoved { position, .. },
+        ) if bounds.contains(*position) => Some(touch_local_position(*position, bounds)),
+        _ => None,
+    }
+}
+
 /// Convert a window-space touch position to the viewport canvas' local space.
 fn touch_local_position(position: iced::Point, bounds: iced::Rectangle) -> iced::Point {
     iced::Point::new(position.x - bounds.x, position.y - bounds.y)
