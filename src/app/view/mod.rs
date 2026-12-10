@@ -42,7 +42,7 @@ pub(crate) fn implausible_vp_size(vp: (f32, f32), win: (f32, f32)) -> bool {
 #[derive(Debug, Clone, Copy)]
 /// The flag keeps a click-move-click selection box waiting for its second
 /// corner following the pointer past the canvas edge (#3365).
-struct ViewportPickSurface(bool);
+struct ViewportPickSurface(bool, bool);
 
 #[derive(Default)]
 struct ViewportPointerState {
@@ -188,6 +188,18 @@ fn touch_local_position(position: iced::Point, bounds: iced::Rectangle) -> iced:
     iced::Point::new(position.x - bounds.x, position.y - bounds.y)
 }
 
+/// Lift point-picking touches above the finger. The same mapped point is sent
+/// for press and move, so the existing snap preview and release-time resolver
+/// continue to operate on one authoritative canvas coordinate.
+fn touch_pick_position(local: iced::Point, precision_pick: bool) -> iced::Point {
+    const FINGER_CLEARANCE_PX: f32 = 64.0;
+    if !precision_pick {
+        return local;
+    }
+    let lift = FINGER_CLEARANCE_PX.min(local.y.max(0.0));
+    iced::Point::new(local.x, local.y - lift)
+}
+
 impl iced::widget::canvas::Program<Message> for ViewportPickSurface {
     type State = ViewportPointerState;
 
@@ -211,7 +223,10 @@ impl iced::widget::canvas::Program<Message> for ViewportPickSurface {
                     if state.touch_finger.is_none() && bounds.contains(*position) =>
                 {
                     state.touch_finger = Some(id.0);
-                    let local = touch_local_position(*position, bounds);
+                    let local = touch_pick_position(
+                        touch_local_position(*position, bounds),
+                        self.1,
+                    );
                     return Some(Action::publish(Message::Viewport(
                         ViewportMsg::LeftPressAt(local),
                     )));
@@ -219,7 +234,10 @@ impl iced::widget::canvas::Program<Message> for ViewportPickSurface {
                 Touch::FingerMoved { id, position }
                     if state.touch_finger == Some(id.0) =>
                 {
-                    let local = touch_local_position(*position, bounds);
+                    let local = touch_pick_position(
+                        touch_local_position(*position, bounds),
+                        self.1,
+                    );
                     return Some(Action::publish(Message::Viewport(ViewportMsg::Move(local))));
                 }
                 Touch::FingerLifted { id, .. } | Touch::FingerLost { id, .. }
@@ -2517,10 +2535,18 @@ bg={bg_ms:.1}ms n={view_count}"
 
         mark("viewport_mouse");
         let viewport_mouse = mouse_area(container(
-            iced::widget::canvas(ViewportPickSurface({
-                let sel = tab.scene.selection.borrow();
-                sel.gesture.box_anchor.is_some() || sel.gesture.poly_active
-            }))
+            iced::widget::canvas(ViewportPickSurface(
+                {
+                    let sel = tab.scene.selection.borrow();
+                    sel.gesture.box_anchor.is_some() || sel.gesture.poly_active
+                },
+                tab.active_cmd
+                    .as_ref()
+                    .is_some_and(|command| command.point_step_details().is_some())
+                    || self.control.get_point.as_ref().is_some_and(|session| {
+                        session.document_id == tab.id
+                    }),
+            ))
             .width(Fill)
             .height(Fill),
         ))
@@ -7075,6 +7101,26 @@ mod tests {
     }
 
     #[test]
+    fn touch_precision_pick_lifts_the_same_canvas_point_without_changing_mouse_path() {
+        let finger = iced::Point::new(180.0, 140.0);
+        assert_eq!(
+            touch_pick_position(finger, false),
+            finger,
+            "ordinary touch and mouse-equivalent paths stay unchanged"
+        );
+        assert_eq!(
+            touch_pick_position(finger, true),
+            iced::Point::new(180.0, 76.0),
+            "precision point-picking places the target 64 px above the finger"
+        );
+        assert_eq!(
+            touch_pick_position(iced::Point::new(20.0, 30.0), true),
+            iced::Point::new(20.0, 0.0),
+            "the lift is reduced near the top edge instead of producing a negative canvas point"
+        );
+    }
+
+    #[test]
     fn rapid_drawing_batched_pointer_events_keep_the_position_before_each_press() {
         use iced::mouse::{Button, Cursor, Event as Mouse};
         use iced::widget::canvas::Program;
@@ -7094,7 +7140,7 @@ mod tests {
         ] {
             let event = iced::Event::Mouse(Mouse::CursorMoved { position });
             let expected = iced::Point::new(position.x - bounds.x, position.y - bounds.y);
-            let (motion, _, _) = ViewportPickSurface(false)
+            let (motion, _, _) = ViewportPickSurface(false, false)
                 .update(&mut viewport, &event, bounds, final_cursor)
                 .unwrap()
                 .into_inner();
