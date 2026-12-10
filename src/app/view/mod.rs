@@ -7151,7 +7151,7 @@ mod tests {
                 .into_inner();
             assert!(matches!(motion, Some(Message::Pane(PaneMsg::Move(2, p))) if p == expected));
             let press = iced::Event::Mouse(Mouse::ButtonPressed(Button::Left));
-            let (pick, _, status) = ViewportPickSurface(false)
+            let (pick, _, status) = ViewportPickSurface(false, false)
                 .update(&mut viewport, &press, bounds, final_cursor)
                 .unwrap()
                 .into_inner();
@@ -7170,7 +7170,7 @@ mod tests {
             Cursor::Unavailable,
             Cursor::Levitating(iced::Point::new(250.0, 200.0)),
         ] {
-            assert!(ViewportPickSurface(false)
+            assert!(ViewportPickSurface(false, false)
                 .update(&mut viewport, &press, bounds, hidden)
                 .is_none());
             assert!(PaneDragSurface(2)
