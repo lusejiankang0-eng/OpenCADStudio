@@ -240,9 +240,21 @@ impl iced::widget::canvas::Program<Message> for ViewportPickSurface {
                     );
                     return Some(Action::publish(Message::Viewport(ViewportMsg::Move(local))));
                 }
-                Touch::FingerLifted { id, .. } | Touch::FingerLost { id, .. }
+                Touch::FingerLifted { id, position }
                     if state.touch_finger == Some(id.0) =>
                 {
+                    state.touch_finger = None;
+                    let local = touch_pick_position(
+                        touch_local_position(*position, bounds),
+                        self.1,
+                    );
+                    // Iced includes the final finger position in FingerLifted.
+                    // Flush it before release so release-time snapping uses the
+                    // actual lift point, not the preceding move event.
+                    return Some(Action::publish(Message::Viewport(ViewportMsg::Move(local)))
+                        .and_then(Action::publish(Message::Viewport(ViewportMsg::LeftRelease))));
+                }
+                Touch::FingerLost { id, .. } if state.touch_finger == Some(id.0) => {
                     state.touch_finger = None;
                     return Some(Action::publish(Message::Viewport(ViewportMsg::LeftRelease)));
                 }
