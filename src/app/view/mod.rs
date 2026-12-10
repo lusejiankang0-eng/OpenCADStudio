@@ -173,6 +173,57 @@ fn mobile_action_bar() -> Element<'static, Message> {
     .into()
 }
 
+/// Android-only compact header: keep file access and the upstream ribbon's
+/// own minimize cycle reachable without taking over desktop presentation.
+#[cfg(target_os = "android")]
+fn mobile_top_bar() -> Element<'static, Message> {
+    let item = |label: &'static str, message: Message| -> Element<'static, Message> {
+        button(text(label).size(14))
+            .on_press(message)
+            .padding([8, 13])
+            .style(|theme: &Theme, status| button::Style {
+                background: Some(Background::Color(match status {
+                    button::Status::Hovered | button::Status::Pressed => {
+                        crate::ui::style::chrome::hover(theme)
+                    }
+                    _ => crate::ui::style::chrome::panel(theme),
+                })),
+                text_color: crate::ui::style::chrome::text(theme),
+                border: Border {
+                    color: crate::ui::style::chrome::border(theme),
+                    width: 1.0,
+                    radius: 7.0.into(),
+                },
+                ..Default::default()
+            })
+            .into()
+    };
+
+    container(
+        row![
+            item("打开", Message::FileOpen(FileOpenMsg::OpenFile)),
+            item(
+                "工具栏展开/收起",
+                Message::RibbonMinimize(crate::ui::ribbon::MinimizeMsg::Toggle),
+            ),
+        ]
+        .spacing(8)
+        .padding([5, 8])
+        .align_y(iced::Center),
+    )
+    .width(Fill)
+    .style(|theme: &Theme| container::Style {
+        background: Some(Background::Color(crate::ui::style::chrome::strip(theme))),
+        border: Border {
+            color: crate::ui::style::chrome::border(theme),
+            width: 1.0,
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
 /// Floating lists for the Test Block window: the current visibility state
 /// and lookup value stay on screen instead of living only on a grip of the
 /// selected reference.
@@ -4233,6 +4284,10 @@ bg={bg_ms:.1}ms n={view_count}"
                     self.windows.main_maximized,
                     self.windows.title_bar_pressed,
                 ));
+            }
+            #[cfg(target_os = "android")]
+            if !self.clean_screen_saved.clean_screen {
+                col = col.push(mobile_top_bar());
             }
             if self.clean_screen_saved.clean_screen {
                 // Clean screen keeps the menu row, led by the compact logo;
