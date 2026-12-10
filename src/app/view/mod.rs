@@ -109,6 +109,70 @@ fn command_line_inset(app: &OpenCADStudio) -> f32 {
     }
 }
 
+/// Compact phone action strip. These are shortcuts into the upstream command
+/// registry; the original ribbon, command line and every desktop surface stay
+/// in the widget tree and remain available. Kept Android-only so desktop layout
+/// and pointer workflows are byte-for-byte unaffected by this presentation.
+#[cfg(target_os = "android")]
+fn mobile_action_bar() -> Element<'static, Message> {
+    let action = |label: &'static str, message: Message| {
+        button(text(label).size(14))
+            .on_press(message)
+            .padding([10, 15])
+            .style(|theme: &Theme, status| button::Style {
+                background: Some(Background::Color(match status {
+                    button::Status::Hovered | button::Status::Pressed => {
+                        crate::ui::style::chrome::hover(theme)
+                    }
+                    _ => crate::ui::style::chrome::panel(theme),
+                })),
+                text_color: crate::ui::style::chrome::text(theme),
+                border: Border {
+                    color: crate::ui::style::chrome::border(theme),
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..Default::default()
+            })
+            .into()
+    };
+    let command = |name: &'static str| {
+        Message::Ribbon(RibbonMsg::ToolClick {
+            tool_id: name.to_string(),
+            event: crate::modules::ModuleEvent::Command(name.to_string()),
+        })
+    };
+    let actions = row![
+        action("打开", Message::FileOpen(FileOpenMsg::OpenFile)),
+        action("距离", command("DIST")),
+        action("半径", command("MEASURERADIUS")),
+        action("角度", command("MEASUREANGLE")),
+        action("面积", command("AREA")),
+    ]
+    .spacing(8)
+    .padding([5, 8])
+    .align_y(iced::Center);
+
+    container(
+        scrollable(actions).direction(iced::widget::scrollable::Direction::Horizontal(
+            iced::widget::scrollable::Scrollbar::new()
+                .width(0.0)
+                .scroller_width(0.0),
+        )),
+    )
+    .width(Fill)
+    .style(|theme: &Theme| container::Style {
+        background: Some(Background::Color(crate::ui::style::chrome::strip(theme))),
+        border: Border {
+            color: crate::ui::style::chrome::border(theme),
+            width: 1.0,
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
 /// Floating lists for the Test Block window: the current visibility state
 /// and lookup value stay on screen instead of living only on a grip of the
 /// selected reference.
@@ -4388,6 +4452,13 @@ bg={bg_ms:.1}ms n={view_count}"
                     )
                 })
             };
+            // The Android quick strip is an additive touch surface. It only
+            // appears while a drawing is active; Start-page navigation and
+            // the full upstream ribbon/tool system are left intact.
+            #[cfg(target_os = "android")]
+            if !tab.is_start {
+                col = col.push(mobile_action_bar());
+            }
             col.width(Fill).height(Fill)
         })
         .style(|theme: &Theme| container::Style {
