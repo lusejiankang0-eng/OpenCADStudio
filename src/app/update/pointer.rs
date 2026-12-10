@@ -69,6 +69,10 @@ impl OpenCADStudio {
 
             Message::Viewport(ViewportMsg::Move(p)) => self.on_pointer_move_coalesced(p),
 
+            Message::Viewport(ViewportMsg::TouchLiftAt(p)) => self
+                .on_pointer_move_coalesced(p)
+                .chain(Task::done(Message::Viewport(ViewportMsg::LeftRelease))),
+
             Message::Viewport(ViewportMsg::Exit) => self.on_viewport_exit(),
 
             // ── Per-pane Model viewport ───────────────────────────────────
