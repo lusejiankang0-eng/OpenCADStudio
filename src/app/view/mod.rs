@@ -4282,7 +4282,7 @@ bg={bg_ms:.1}ms n={view_count}"
             }
             let col = col.push(center_stack);
             // STATUSBAR 0 hides the status bar.
-            let col = if self.prefs.status_bar_hidden {
+            let mut col = if self.prefs.status_bar_hidden {
                 col
             } else {
                 col.push({
