@@ -48,6 +48,10 @@ struct ViewportPickSurface(bool);
 struct ViewportPointerState {
     middle_drag: bool,
     left_drag: bool,
+    /// The first finger that began a one-finger viewport pick. Keeping its id
+    /// lets a second finger start a navigation gesture without being mistaken
+    /// for the original finger's release.
+    touch_finger: Option<u64>,
     position: Option<iced::Point>,
 }
 
@@ -166,19 +170,9 @@ fn test_block_widget_picker<'a>(
     .into()
 }
 
-/// Pane-local point of a lone finger driving the cursor. Touch events stay
-/// uncaptured: the gesture handler listens to them as well.
-fn touch_cursor_move(event: &iced::Event, bounds: iced::Rectangle) -> Option<iced::Point> {
-    use iced::touch::Event as Touch;
-    match event {
-        iced::Event::Touch(
-            Touch::FingerPressed { position, .. } | Touch::FingerMoved { position, .. },
-        ) if bounds.contains(*position) => Some(iced::Point::new(
-            position.x - bounds.x,
-            position.y - bounds.y,
-        )),
-        _ => None,
-    }
+/// Convert a window-space touch position to the viewport canvas' local space.
+fn touch_local_position(position: iced::Point, bounds: iced::Rectangle) -> iced::Point {
+    iced::Point::new(position.x - bounds.x, position.y - bounds.y)
 }
 
 impl iced::widget::canvas::Program<Message> for ViewportPickSurface {
@@ -193,8 +187,36 @@ impl iced::widget::canvas::Program<Message> for ViewportPickSurface {
     ) -> Option<iced::widget::canvas::Action<Message>> {
         use iced::mouse::{Button, Event as Mouse};
         use iced::widget::canvas::Action;
-        if let Some(local) = touch_cursor_move(event, bounds) {
-            return Some(Action::publish(Message::Viewport(ViewportMsg::Move(local))));
+        // A single finger is a real viewport click lifecycle, not just a
+        // cursor-move stream. The global touch subscription still receives
+        // these uncaptured events and can cancel this pick when a second
+        // finger takes ownership for pan/pinch/orbit.
+        if let iced::Event::Touch(touch) = event {
+            use iced::touch::Event as Touch;
+            match touch {
+                Touch::FingerPressed { id, position }
+                    if state.touch_finger.is_none() && bounds.contains(*position) =>
+                {
+                    state.touch_finger = Some(id.0);
+                    let local = touch_local_position(*position, bounds);
+                    return Some(Action::publish(Message::Viewport(
+                        ViewportMsg::LeftPressAt(local),
+                    )));
+                }
+                Touch::FingerMoved { id, position }
+                    if state.touch_finger == Some(id.0) =>
+                {
+                    let local = touch_local_position(*position, bounds);
+                    return Some(Action::publish(Message::Viewport(ViewportMsg::Move(local))));
+                }
+                Touch::FingerLifted { id, .. } | Touch::FingerLost { id, .. }
+                    if state.touch_finger == Some(id.0) =>
+                {
+                    state.touch_finger = None;
+                    return Some(Action::publish(Message::Viewport(ViewportMsg::LeftRelease)));
+                }
+                _ => return None,
+            }
         }
         let iced::Event::Mouse(event) = event else {
             return None;
