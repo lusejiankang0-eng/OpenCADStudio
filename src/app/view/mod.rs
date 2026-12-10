@@ -115,7 +115,7 @@ fn command_line_inset(app: &OpenCADStudio) -> f32 {
 /// and pointer workflows are byte-for-byte unaffected by this presentation.
 #[cfg(target_os = "android")]
 fn mobile_action_bar() -> Element<'static, Message> {
-    let action = |label: &'static str, message: Message| {
+    let action = |label: &'static str, message: Message| -> Element<'static, Message> {
         button(text(label).size(14))
             .on_press(message)
             .padding([10, 15])
