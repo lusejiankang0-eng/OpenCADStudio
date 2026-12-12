@@ -176,11 +176,11 @@ fn mobile_action_bar() -> Element<'static, Message> {
 /// Android-only compact header: keep file access and the upstream ribbon's
 /// own minimize cycle reachable without taking over desktop presentation.
 #[cfg(target_os = "android")]
-fn mobile_top_bar() -> Element<'static, Message> {
+fn mobile_top_bar(ribbon_closed: bool) -> Element<'static, Message> {
     let item = |label: &'static str, message: Message| -> Element<'static, Message> {
         button(text(label).size(14))
             .on_press(message)
-            .padding([8, 13])
+            .padding([12, 16])
             .style(|theme: &Theme, status| button::Style {
                 background: Some(Background::Color(match status {
                     button::Status::Hovered | button::Status::Pressed => {
@@ -203,7 +203,7 @@ fn mobile_top_bar() -> Element<'static, Message> {
         row![
             item("打开", Message::FileOpen(FileOpenMsg::OpenFile)),
             item(
-                "工具栏展开/收起",
+                if ribbon_closed { "展开工具栏" } else { "收起工具栏" },
                 Message::RibbonMinimize(crate::ui::ribbon::MinimizeMsg::Toggle),
             ),
         ]
@@ -4287,7 +4287,7 @@ bg={bg_ms:.1}ms n={view_count}"
             }
             #[cfg(target_os = "android")]
             if !self.clean_screen_saved.clean_screen {
-                col = col.push(mobile_top_bar());
+                col = col.push(mobile_top_bar(self.prefs.ribbon_closed));
             }
             if self.clean_screen_saved.clean_screen {
                 // Clean screen keeps the menu row, led by the compact logo;
