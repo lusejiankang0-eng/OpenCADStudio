@@ -143,11 +143,11 @@ fn mobile_action_bar() -> Element<'static, Message> {
         })
     };
     let actions = row![
-        action("打开", Message::FileOpen(FileOpenMsg::OpenFile)),
         action("距离", command("DIST")),
         action("半径", command("MEASURERADIUS")),
         action("角度", command("MEASUREANGLE")),
         action("面积", command("AREA")),
+        action("图层", Message::Panels(crate::ui::messages::PanelsMsg::ToggleLayers)),
         action("块统计", command("COUNTLIST")),
         action("算量", command("TAKEOFF")),
     ]
@@ -200,18 +200,33 @@ fn mobile_top_bar(ribbon_closed: bool) -> Element<'static, Message> {
             })
             .into()
     };
+    let command = |name: &'static str| {
+        Message::Ribbon(RibbonMsg::ToolClick {
+            tool_id: name.to_string(),
+            event: crate::modules::ModuleEvent::Command(name.to_string()),
+        })
+    };
+    let actions = row![
+        item("打开", Message::FileOpen(FileOpenMsg::OpenFile)),
+        item("保存", command("QSAVE")),
+        item("撤销", command("UNDO")),
+        item("重做", command("REDO")),
+        item("全图", command("ZOOM EXTENTS")),
+        item(
+            if ribbon_closed { "展开工具栏" } else { "收起工具栏" },
+            Message::Interface(crate::ui::interface_settings::InterfaceMsg::Layout(!ribbon_closed)),
+        ),
+    ]
+    .spacing(8)
+    .padding([5, 8])
+    .align_y(iced::Center);
 
     container(
-        row![
-            item("打开", Message::FileOpen(FileOpenMsg::OpenFile)),
-            item(
-                if ribbon_closed { "展开工具栏" } else { "收起工具栏" },
-                Message::Interface(crate::ui::interface_settings::InterfaceMsg::Layout(!ribbon_closed)),
-            ),
-        ]
-        .spacing(8)
-        .padding([5, 8])
-        .align_y(iced::Center),
+        scrollable(actions).direction(iced::widget::scrollable::Direction::Horizontal(
+            iced::widget::scrollable::Scrollbar::new()
+                .width(0.0)
+                .scroller_width(0.0),
+        )),
     )
     .width(Fill)
     .style(|theme: &Theme| container::Style {
