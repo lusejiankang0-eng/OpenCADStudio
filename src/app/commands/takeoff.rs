@@ -83,6 +83,7 @@ fn pipe_candidate(entity: &EntityType) -> bool {
         EntityType::Line(_)
             | EntityType::Arc(_)
             | EntityType::LwPolyline(_)
+            | EntityType::Polyline(_)
             | EntityType::Polyline2D(_)
             | EntityType::Polyline3D(_)
             | EntityType::Spline(_)
@@ -104,7 +105,26 @@ fn measure_entity(entity: &EntityType) -> Option<(f64, Vec<[f64; 3]>)> {
             .collect();
         return Some((length, samples));
     }
-    let spatial = curve::entity_spatial_measurement(entity)?;
+    let spatial = match entity {
+        EntityType::Polyline(polyline) => {
+            let points: Vec<[f64; 3]> = polyline
+                .vertices
+                .iter()
+                .map(|vertex| {
+                    [
+                        vertex.location.x,
+                        vertex.location.y,
+                        vertex.location.z,
+                    ]
+                })
+                .collect();
+            ocs_geom::space::ArcLengthCurve3::from_polyline(
+                &points,
+                polyline.flags.is_closed(),
+            )?
+        }
+        _ => curve::entity_spatial_measurement(entity)?,
+    };
     let length = spatial.length();
     if !length.is_finite() || length <= 1.0e-9 {
         return None;
