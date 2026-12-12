@@ -23,6 +23,7 @@ impl OpenCADStudio {
         match msg {
             // A multi-finger gesture owns the pointer while it runs.
             Message::Viewport(ViewportMsg::Move(_))
+            | Message::Viewport(ViewportMsg::TouchLiftAt(_))
             | Message::Viewport(ViewportMsg::LeftPressAt(_))
             | Message::Viewport(ViewportMsg::LeftPress)
             | Message::Viewport(ViewportMsg::LeftRelease)
@@ -68,6 +69,10 @@ impl OpenCADStudio {
             },
 
             Message::Viewport(ViewportMsg::Move(p)) => self.on_pointer_move_coalesced(p),
+
+            Message::Viewport(ViewportMsg::TouchLiftAt(p)) => self
+                .on_pointer_move_coalesced(p)
+                .chain(Task::done(Message::Viewport(ViewportMsg::LeftRelease))),
 
             Message::Viewport(ViewportMsg::Exit) => self.on_viewport_exit(),
 

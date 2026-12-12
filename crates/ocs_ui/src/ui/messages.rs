@@ -1073,6 +1073,8 @@ pub enum ViewportMsg {
     /// never fall through and rotate a different camera.
     Click(Option<document::Handle>),
     Move(iced::Point),
+    /// Final finger position delivered immediately before a touch release.
+    TouchLiftAt(iced::Point),
     /// Position recorded by the pointer event itself, not the last hover.
     LeftPressAt(iced::Point),
     LeftPress,

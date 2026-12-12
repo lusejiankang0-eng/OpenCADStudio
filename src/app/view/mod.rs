@@ -42,12 +42,16 @@ pub(crate) fn implausible_vp_size(vp: (f32, f32), win: (f32, f32)) -> bool {
 #[derive(Debug, Clone, Copy)]
 /// The flag keeps a click-move-click selection box waiting for its second
 /// corner following the pointer past the canvas edge (#3365).
-struct ViewportPickSurface(bool);
+struct ViewportPickSurface(bool, bool);
 
 #[derive(Default)]
 struct ViewportPointerState {
     middle_drag: bool,
     left_drag: bool,
+    /// The first finger that began a one-finger viewport pick. Keeping its id
+    /// lets a second finger start a navigation gesture without being mistaken
+    /// for the original finger's release.
+    touch_finger: Option<u64>,
     position: Option<iced::Point>,
 }
 
@@ -103,6 +107,138 @@ fn command_line_inset(app: &OpenCADStudio) -> f32 {
     } else {
         34.0 + app.command_line.overlay_lines_height()
     }
+}
+
+/// Compact phone action strip. These are shortcuts into the upstream command
+/// registry; the original ribbon, command line and every desktop surface stay
+/// in the widget tree and remain available. Kept Android-only so desktop layout
+/// and pointer workflows are byte-for-byte unaffected by this presentation.
+#[cfg(target_os = "android")]
+fn mobile_action_bar() -> Element<'static, Message> {
+    let action = |label: &'static str, message: Message| -> Element<'static, Message> {
+        button(text(label).size(14))
+            .on_press(message)
+            .padding([10, 15])
+            .style(|theme: &Theme, status| button::Style {
+                background: Some(Background::Color(match status {
+                    button::Status::Hovered | button::Status::Pressed => {
+                        crate::ui::style::chrome::hover(theme)
+                    }
+                    _ => crate::ui::style::chrome::panel(theme),
+                })),
+                text_color: crate::ui::style::chrome::text(theme),
+                border: Border {
+                    color: crate::ui::style::chrome::border(theme),
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..Default::default()
+            })
+            .into()
+    };
+    let command = |name: &'static str| {
+        Message::Ribbon(RibbonMsg::ToolClick {
+            tool_id: name.to_string(),
+            event: crate::modules::ModuleEvent::Command(name.to_string()),
+        })
+    };
+    let actions = row![
+        action("距离", command("DIST")),
+        action("半径", command("MEASURERADIUS")),
+        action("角度", command("MEASUREANGLE")),
+        action("面积", command("AREA")),
+        action("图层", Message::Panels(crate::ui::messages::PanelsMsg::ToggleLayers)),
+        action("块统计", command("COUNTLIST")),
+        action("算量", command("TAKEOFF")),
+    ]
+    .spacing(8)
+    .padding([5, 8])
+    .align_y(iced::Center);
+
+    container(
+        scrollable(actions).direction(iced::widget::scrollable::Direction::Horizontal(
+            iced::widget::scrollable::Scrollbar::new()
+                .width(0.0)
+                .scroller_width(0.0),
+        )),
+    )
+    .width(Fill)
+    .style(|theme: &Theme| container::Style {
+        background: Some(Background::Color(crate::ui::style::chrome::strip(theme))),
+        border: Border {
+            color: crate::ui::style::chrome::border(theme),
+            width: 1.0,
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
+/// Android-only compact header: keep file access and the upstream ribbon's
+/// own minimize cycle reachable without taking over desktop presentation.
+#[cfg(target_os = "android")]
+fn mobile_top_bar(ribbon_closed: bool) -> Element<'static, Message> {
+    let item = |label: &'static str, message: Message| -> Element<'static, Message> {
+        button(text(label).size(14))
+            .on_press(message)
+            .padding([12, 16])
+            .style(|theme: &Theme, status| button::Style {
+                background: Some(Background::Color(match status {
+                    button::Status::Hovered | button::Status::Pressed => {
+                        crate::ui::style::chrome::hover(theme)
+                    }
+                    _ => crate::ui::style::chrome::panel(theme),
+                })),
+                text_color: crate::ui::style::chrome::text(theme),
+                border: Border {
+                    color: crate::ui::style::chrome::border(theme),
+                    width: 1.0,
+                    radius: 7.0.into(),
+                },
+                ..Default::default()
+            })
+            .into()
+    };
+    let command = |name: &'static str| {
+        Message::Ribbon(RibbonMsg::ToolClick {
+            tool_id: name.to_string(),
+            event: crate::modules::ModuleEvent::Command(name.to_string()),
+        })
+    };
+    let actions = row![
+        item("打开", Message::FileOpen(FileOpenMsg::OpenFile)),
+        item("保存", command("QSAVE")),
+        item("撤销", command("UNDO")),
+        item("重做", command("REDO")),
+        item("全图", command("ZOOM EXTENTS")),
+        item(
+            if ribbon_closed { "展开工具栏" } else { "收起工具栏" },
+            Message::Interface(crate::ui::interface_settings::InterfaceMsg::Layout(!ribbon_closed)),
+        ),
+    ]
+    .spacing(8)
+    .padding([5, 8])
+    .align_y(iced::Center);
+
+    container(
+        scrollable(actions).direction(iced::widget::scrollable::Direction::Horizontal(
+            iced::widget::scrollable::Scrollbar::new()
+                .width(0.0)
+                .scroller_width(0.0),
+        )),
+    )
+    .width(Fill)
+    .style(|theme: &Theme| container::Style {
+        background: Some(Background::Color(crate::ui::style::chrome::strip(theme))),
+        border: Border {
+            color: crate::ui::style::chrome::border(theme),
+            width: 1.0,
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    })
+    .into()
 }
 
 /// Floating lists for the Test Block window: the current visibility state
@@ -166,19 +302,34 @@ fn test_block_widget_picker<'a>(
     .into()
 }
 
-/// Pane-local point of a lone finger driving the cursor. Touch events stay
-/// uncaptured: the gesture handler listens to them as well.
+/// Pane-local point of a lone finger driving the cursor. Pane drag surfaces
+/// retain their existing hover-only touch behavior; the primary viewport uses
+/// the full press/move/release lifecycle below.
 fn touch_cursor_move(event: &iced::Event, bounds: iced::Rectangle) -> Option<iced::Point> {
     use iced::touch::Event as Touch;
     match event {
         iced::Event::Touch(
             Touch::FingerPressed { position, .. } | Touch::FingerMoved { position, .. },
-        ) if bounds.contains(*position) => Some(iced::Point::new(
-            position.x - bounds.x,
-            position.y - bounds.y,
-        )),
+        ) if bounds.contains(*position) => Some(touch_local_position(*position, bounds)),
         _ => None,
     }
+}
+
+/// Convert a window-space touch position to the viewport canvas' local space.
+fn touch_local_position(position: iced::Point, bounds: iced::Rectangle) -> iced::Point {
+    iced::Point::new(position.x - bounds.x, position.y - bounds.y)
+}
+
+/// Lift point-picking touches above the finger. The same mapped point is sent
+/// for press and move, so the existing snap preview and release-time resolver
+/// continue to operate on one authoritative canvas coordinate.
+fn touch_pick_position(local: iced::Point, precision_pick: bool) -> iced::Point {
+    const FINGER_CLEARANCE_PX: f32 = 64.0;
+    if !precision_pick {
+        return local;
+    }
+    let lift = FINGER_CLEARANCE_PX.min(local.y.max(0.0));
+    iced::Point::new(local.x, local.y - lift)
 }
 
 impl iced::widget::canvas::Program<Message> for ViewportPickSurface {
@@ -193,8 +344,55 @@ impl iced::widget::canvas::Program<Message> for ViewportPickSurface {
     ) -> Option<iced::widget::canvas::Action<Message>> {
         use iced::mouse::{Button, Event as Mouse};
         use iced::widget::canvas::Action;
-        if let Some(local) = touch_cursor_move(event, bounds) {
-            return Some(Action::publish(Message::Viewport(ViewportMsg::Move(local))));
+        // A single finger is a real viewport click lifecycle, not just a
+        // cursor-move stream. The global touch subscription still receives
+        // these uncaptured events and can cancel this pick when a second
+        // finger takes ownership for pan/pinch/orbit.
+        if let iced::Event::Touch(touch) = event {
+            use iced::touch::Event as Touch;
+            match touch {
+                Touch::FingerPressed { id, position }
+                    if state.touch_finger.is_none() && bounds.contains(*position) =>
+                {
+                    state.touch_finger = Some(id.0);
+                    let local = touch_pick_position(
+                        touch_local_position(*position, bounds),
+                        self.1,
+                    );
+                    return Some(Action::publish(Message::Viewport(
+                        ViewportMsg::LeftPressAt(local),
+                    )));
+                }
+                Touch::FingerMoved { id, position }
+                    if state.touch_finger == Some(id.0) =>
+                {
+                    let local = touch_pick_position(
+                        touch_local_position(*position, bounds),
+                        self.1,
+                    );
+                    return Some(Action::publish(Message::Viewport(ViewportMsg::Move(local))));
+                }
+                Touch::FingerLifted { id, position }
+                    if state.touch_finger == Some(id.0) =>
+                {
+                    state.touch_finger = None;
+                    let local = touch_pick_position(
+                        touch_local_position(*position, bounds),
+                        self.1,
+                    );
+                    // Iced includes the final finger position in FingerLifted.
+                    // Flush it before release so release-time snapping uses the
+                    // actual lift point, not the preceding move event.
+                    return Some(Action::publish(Message::Viewport(
+                        ViewportMsg::TouchLiftAt(local),
+                    )));
+                }
+                Touch::FingerLost { id, .. } if state.touch_finger == Some(id.0) => {
+                    state.touch_finger = None;
+                    return Some(Action::publish(Message::Viewport(ViewportMsg::LeftRelease)));
+                }
+                _ => return None,
+            }
         }
         let iced::Event::Mouse(event) = event else {
             return None;
@@ -2482,10 +2680,18 @@ bg={bg_ms:.1}ms n={view_count}"
 
         mark("viewport_mouse");
         let viewport_mouse = mouse_area(container(
-            iced::widget::canvas(ViewportPickSurface({
-                let sel = tab.scene.selection.borrow();
-                sel.gesture.box_anchor.is_some() || sel.gesture.poly_active
-            }))
+            iced::widget::canvas(ViewportPickSurface(
+                {
+                    let sel = tab.scene.selection.borrow();
+                    sel.gesture.box_anchor.is_some() || sel.gesture.poly_active
+                },
+                tab.active_cmd
+                    .as_ref()
+                    .is_some_and(|command| command.point_step_details().is_some())
+                    || self.control.get_point.as_ref().is_some_and(|session| {
+                        session.document_id == tab.id
+                    }),
+            ))
             .width(Fill)
             .height(Fill),
         ))
@@ -4096,6 +4302,10 @@ bg={bg_ms:.1}ms n={view_count}"
                     self.windows.title_bar_pressed,
                 ));
             }
+            #[cfg(target_os = "android")]
+            if !self.clean_screen_saved.clean_screen {
+                col = col.push(mobile_top_bar(self.prefs.ribbon_closed));
+            }
             if self.clean_screen_saved.clean_screen {
                 // Clean screen keeps the menu row, led by the compact logo;
                 // under the app's title bar, which holds both, it is alone.
@@ -4144,7 +4354,7 @@ bg={bg_ms:.1}ms n={view_count}"
             }
             let col = col.push(center_stack);
             // STATUSBAR 0 hides the status bar.
-            let col = if self.prefs.status_bar_hidden {
+            let mut col = if self.prefs.status_bar_hidden {
                 col
             } else {
                 col.push({
@@ -4314,6 +4524,13 @@ bg={bg_ms:.1}ms n={view_count}"
                     )
                 })
             };
+            // The Android quick strip is an additive touch surface. It only
+            // appears while a drawing is active; Start-page navigation and
+            // the full upstream ribbon/tool system are left intact.
+            #[cfg(target_os = "android")]
+            if !tab.is_start {
+                col = col.push(mobile_action_bar());
+            }
             col.width(Fill).height(Fill)
         })
         .style(|theme: &Theme| container::Style {
@@ -7040,6 +7257,26 @@ mod tests {
     }
 
     #[test]
+    fn touch_precision_pick_lifts_the_same_canvas_point_without_changing_mouse_path() {
+        let finger = iced::Point::new(180.0, 140.0);
+        assert_eq!(
+            touch_pick_position(finger, false),
+            finger,
+            "ordinary touch and mouse-equivalent paths stay unchanged"
+        );
+        assert_eq!(
+            touch_pick_position(finger, true),
+            iced::Point::new(180.0, 76.0),
+            "precision point-picking places the target 64 px above the finger"
+        );
+        assert_eq!(
+            touch_pick_position(iced::Point::new(20.0, 30.0), true),
+            iced::Point::new(20.0, 0.0),
+            "the lift is reduced near the top edge instead of producing a negative canvas point"
+        );
+    }
+
+    #[test]
     fn rapid_drawing_batched_pointer_events_keep_the_position_before_each_press() {
         use iced::mouse::{Button, Cursor, Event as Mouse};
         use iced::widget::canvas::Program;
@@ -7059,7 +7296,7 @@ mod tests {
         ] {
             let event = iced::Event::Mouse(Mouse::CursorMoved { position });
             let expected = iced::Point::new(position.x - bounds.x, position.y - bounds.y);
-            let (motion, _, _) = ViewportPickSurface(false)
+            let (motion, _, _) = ViewportPickSurface(false, false)
                 .update(&mut viewport, &event, bounds, final_cursor)
                 .unwrap()
                 .into_inner();
@@ -7070,7 +7307,7 @@ mod tests {
                 .into_inner();
             assert!(matches!(motion, Some(Message::Pane(PaneMsg::Move(2, p))) if p == expected));
             let press = iced::Event::Mouse(Mouse::ButtonPressed(Button::Left));
-            let (pick, _, status) = ViewportPickSurface(false)
+            let (pick, _, status) = ViewportPickSurface(false, false)
                 .update(&mut viewport, &press, bounds, final_cursor)
                 .unwrap()
                 .into_inner();
@@ -7089,7 +7326,7 @@ mod tests {
             Cursor::Unavailable,
             Cursor::Levitating(iced::Point::new(250.0, 200.0)),
         ] {
-            assert!(ViewportPickSurface(false)
+            assert!(ViewportPickSurface(false, false)
                 .update(&mut viewport, &press, bounds, hidden)
                 .is_none());
             assert!(PaneDragSurface(2)

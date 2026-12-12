@@ -1,0 +1,93 @@
+name: Android ARM64 APK check
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "crates/**"
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - ".github/workflows/android-pr.yml"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-arm64:
+    name: Build Android ARM64 APK
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout pull request head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Install Rust and Android target
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Install cargo-apk
+        run: cargo install cargo-apk --version 0.10.0 --locked
+
+      - name: Prepare Android SDK, NDK and validation signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk" && test -d "$sdk/build-tools" && test -d "$sdk/platforms"
+          test -n "${ANDROID_NDK_LATEST_HOME:-}" && test -d "$ANDROID_NDK_LATEST_HOME"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+
+          mkdir -p android/runtime_libs/arm64-v8a
+          cp "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
+            android/runtime_libs/arm64-v8a/
+
+          key="$RUNNER_TEMP/android-validation.keystore"
+          keytool -genkeypair -keystore "$key" -storepass android \
+            -alias validation -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Open CAD Studio CI Validation"
+          echo "CARGO_APK_RELEASE_KEYSTORE=$key" >> "$GITHUB_ENV"
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
+
+      - name: Build ARM64 APK
+        run: |
+          set -euo pipefail
+          android/build-apk.sh aarch64-linux-android
+          test -s target/release/apk/OpenCADStudio.apk
+          mkdir -p "$RUNNER_TEMP/apk-output"
+          cp target/release/apk/OpenCADStudio.apk \
+            "$RUNNER_TEMP/apk-output/OpenCADStudio-ci-validation-arm64.apk"
+
+      - name: Verify APK package and signature
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          tools="$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)"
+          "$tools/aapt" dump badging \
+            "$RUNNER_TEMP/apk-output/OpenCADStudio-ci-validation-arm64.apk" | head -n 1
+          "$tools/apksigner" verify \
+            "$RUNNER_TEMP/apk-output/OpenCADStudio-ci-validation-arm64.apk"
+
+      - name: Upload validation APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: OpenCADStudio-ci-validation-android-arm64
+          path: ${{ runner.temp }}/apk-output/OpenCADStudio-ci-validation-arm64.apk
+          if-no-files-found: error
+          retention-days: 7
