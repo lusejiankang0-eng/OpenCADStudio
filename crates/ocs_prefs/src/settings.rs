@@ -1002,7 +1002,8 @@ impl Default for UserSettings {
             show_menu_bar: false,
             menu_bar_position: MenuBarPosition::OwnRow,
             status_bar_hidden: false,
-            ribbon_closed: false,
+            // Android starts in the compact toolbar layout; desktop keeps the full ribbon by default.
+            ribbon_closed: cfg!(target_os = "android"),
             command_line_hidden: false,
             layer_columns: Vec::new(),
             ribbon_layers_follow_filter: false,
@@ -1196,6 +1197,16 @@ mod tests {
     /// close to a quarter of the distance, the top of the system variable's
     /// range about a third, and the top of the application's range a little
     /// over half.
+    #[test]
+    fn ribbon_default_matches_the_platform_layout() {
+        let settings = UserSettings::default();
+        assert_eq!(
+            settings.ribbon_closed,
+            cfg!(target_os = "android"),
+            "Android defaults to the compact toolbar while desktop defaults to the full ribbon",
+        );
+    }
+
     #[test]
     fn the_zoom_read_out_says_what_a_notch_does() {
         for (factor, percent) in [(3, 1.31_f32), (60, 23.2), (100, 35.5), (200, 58.4)] {
