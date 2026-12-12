@@ -204,7 +204,7 @@ fn mobile_top_bar(ribbon_closed: bool) -> Element<'static, Message> {
             item("打开", Message::FileOpen(FileOpenMsg::OpenFile)),
             item(
                 if ribbon_closed { "展开工具栏" } else { "收起工具栏" },
-                Message::RibbonMinimize(crate::ui::ribbon::MinimizeMsg::Toggle),
+                Message::Interface(crate::ui::interface_settings::InterfaceMsg::Layout(!ribbon_closed)),
             ),
         ]
         .spacing(8)
