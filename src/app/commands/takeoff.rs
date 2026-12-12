@@ -120,8 +120,30 @@ fn position_distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
+fn instance_offsets(
+    insert: &document::entities::Insert,
+    takeoff: &mut Takeoff,
+) -> Vec<[f64; 3]> {
+    let offsets = block_ref::array_offsets(insert);
+    let requested = insert.instance_count();
+    if requested > offsets.len() {
+        takeoff.warnings.push(format!(
+            "图块 {} 请求 {} 个阵列实例，当前安全限制只统计 {} 个。",
+            insert.block_name,
+            requested,
+            offsets.len()
+        ));
+    }
+    offsets
+}
+
 fn insert_hints(insert: &document::entities::Insert) -> Vec<String> {
     let mut hints = vec![insert.block_name.clone()];
+    // Layer 0 content inherits the containing INSERT's layer in common CAD
+    // workflows; retain it as metadata for DN classification.
+    if !insert.common.layer.trim().is_empty() {
+        hints.push(insert.common.layer.clone());
+    }
     for attribute in &insert.attributes {
         if !attribute.tag.trim().is_empty() {
             hints.push(attribute.tag.clone());
@@ -227,7 +249,15 @@ fn walk_block(
         };
         match entity {
             EntityType::Insert(insert) => {
-                let offsets = block_ref::array_offsets(insert);
+                if takeoff.visited >= MAX_VISITED_ENTITIES {
+                    takeoff.warnings.push(format!(
+                        "统计对象超过 {} 个，已触发安全上限。",
+                        MAX_VISITED_ENTITIES
+                    ));
+                    break;
+                }
+                takeoff.visited += 1;
+                let offsets = instance_offsets(insert, takeoff);
                 if offsets.is_empty() {
                     continue;
                 }
@@ -297,6 +327,11 @@ fn classify_nearby(samples: &[[f64; 3]], labels: &[DnLabel]) -> Option<Result<St
         if distance > radius {
             continue;
         }
+        if !best_distance.is_finite() {
+            best_distance = distance;
+            best_dns.insert(label.dn.clone());
+            continue;
+        }
         let tolerance = (best_distance * 1.0e-6).max(1.0e-6);
         if distance + tolerance < best_distance {
             best_distance = distance;
@@ -341,6 +376,35 @@ fn metres_per_unit(insertion_units: i16) -> Option<f64> {
     })
 }
 
+fn fitting_kind(name: &str) -> &'static str {
+    let upper = name.to_ascii_uppercase();
+    if upper.contains("ELBOW") || upper.contains("BEND") || name.contains("弯头") {
+        "弯头"
+    } else if upper.contains("TEE") || name.contains("三通") {
+        "三通"
+    } else if upper.contains("CROSS") || name.contains("四通") {
+        "四通"
+    } else if upper.contains("REDUCER") || upper.contains("REDUCTION") || name.contains("异径") {
+        "异径管"
+    } else if upper.contains("FLANGE") || name.contains("法兰") {
+        "法兰"
+    } else if upper.contains("VALVE") || name.contains("阀门") {
+        "阀门"
+    } else if upper.contains("UNION") || name.contains("活接") {
+        "活接"
+    } else if upper.contains("COUPLING") || upper.contains("SOCKET") || name.contains("管箍") {
+        "管箍/套筒"
+    } else if upper.contains("CAP") || upper.contains("PLUG") || name.contains("管帽") {
+        "管帽/堵头"
+    } else if upper.contains("SPRINKLER") || name.contains("喷头") {
+        "喷头"
+    } else if upper.contains("HANGER") || upper.contains("SUPPORT") || name.contains("支架") {
+        "支吊架"
+    } else {
+        "其他图块"
+    }
+}
+
 fn unit_name(insertion_units: i16) -> &'static str {
     match insertion_units {
         1 => "英寸",
@@ -376,7 +440,7 @@ fn make_report(document: &Document, handles: &[Handle]) -> String {
         };
         match entity {
             EntityType::Insert(insert) => {
-                let offsets = block_ref::array_offsets(insert);
+                let offsets = instance_offsets(insert, &mut takeoff);
                 *takeoff.fittings.entry(insert.block_name.clone()).or_default() += offsets.len();
                 let hints = vec![insert_hints(insert)];
                 let mut active = HashSet::new();
@@ -453,7 +517,7 @@ fn make_report(document: &Document, handles: &[Handle]) -> String {
     if !takeoff.fittings.is_empty() {
         lines.push("图块 / 管件候选统计：".into());
         for (name, count) in takeoff.fittings {
-            lines.push(format!("  {name}：{count} 个"));
+            lines.push(format!("  {}（{name}）：{count} 个", fitting_kind(&name)));
         }
     }
     if !takeoff.warnings.is_empty() {
@@ -506,6 +570,14 @@ mod tests {
             BTreeSet::from(["DN25".into(), "DN32".into()])
         );
         assert!(dn_tokens("DRAIN PIPE").is_empty());
+    }
+
+    #[test]
+    fn fitting_names_get_common_types_without_hiding_the_source_block_name() {
+        assert_eq!(fitting_kind("PIPE_ELBOW_90_DN25"), "弯头");
+        assert_eq!(fitting_kind("TEE_DN32"), "三通");
+        assert_eq!(fitting_kind("VALVE_DN25"), "阀门");
+        assert_eq!(fitting_kind("CUSTOM_PART_01"), "其他图块");
     }
 
     #[test]
