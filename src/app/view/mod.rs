@@ -148,6 +148,8 @@ fn mobile_action_bar() -> Element<'static, Message> {
         action("半径", command("MEASURERADIUS")),
         action("角度", command("MEASUREANGLE")),
         action("面积", command("AREA")),
+        action("块统计", command("COUNTLIST")),
+        action("算量", command("TAKEOFF")),
     ]
     .spacing(8)
     .padding([5, 8])
