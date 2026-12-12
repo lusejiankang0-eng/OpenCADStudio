@@ -42,6 +42,7 @@ pub(crate) mod block_editor_vars;
 mod bricscad_visibility;
 mod bvisibility;
 mod count;
+mod takeoff;
 #[cfg(test)]
 mod cutbase_tests;
 mod dash;
